@@ -1,0 +1,293 @@
+name: iOS TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "Optional strictly increasing CFBundleVersion (defaults to UTC YYYYMMDDHHMM)"
+        required: false
+        default: ""
+        type: string
+      bundle_id:
+        description: "Apple App ID Bundle Identifier"
+        required: false
+        default: "com.ldjx.accountmanager"
+        type: string
+      upload_to_testflight:
+        description: "Upload signed IPA to App Store Connect / TestFlight"
+        required: false
+        default: true
+        type: boolean
+      include_pro_overlay:
+        description: "Apply optional private Pro overlay if configured in repository secrets"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    name: Build & Upload iOS TestFlight
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+      DIEHAO_IOS_STORE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check optional private extension overlay
+        id: pro_overlay
+        if: inputs.include_pro_overlay == true
+        env:
+          PRO_REPO_DEPLOY_KEY: ${{ secrets.PRO_REPO_DEPLOY_KEY }}
+          PRO_REPO_TOKEN: ${{ secrets.PRO_REPO_TOKEN }}
+          PRO_REPO: ${{ secrets.PRO_REPO }}
+        shell: bash
+        run: |
+          if [ -n "$PRO_REPO" ] && [ -n "$PRO_REPO_DEPLOY_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "auth=ssh" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PRO_REPO" ] && [ -n "$PRO_REPO_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "auth=token" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "auth=none" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout private extension overlay (SSH)
+        if: inputs.include_pro_overlay == true && steps.pro_overlay.outputs.auth == 'ssh'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.PRO_REPO }}
+          ssh-key: ${{ secrets.PRO_REPO_DEPLOY_KEY }}
+          path: .pro-overlay
+          persist-credentials: false
+
+      - name: Checkout private extension overlay (Token)
+        if: inputs.include_pro_overlay == true && steps.pro_overlay.outputs.auth == 'token'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.PRO_REPO }}
+          token: ${{ secrets.PRO_REPO_TOKEN }}
+          path: .pro-overlay
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Apply private extension overlay
+        if: inputs.include_pro_overlay == true && steps.pro_overlay.outputs.enabled == 'true'
+        shell: bash
+        run: node .pro-overlay/scripts/apply-pro.mjs
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Ensure iOS CLI dependencies
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            tmp_xg="$(mktemp -d)"
+            if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o "$tmp_xg/xcodegen.zip"; then
+              unzip -q "$tmp_xg/xcodegen.zip" -d "$tmp_xg"
+              sudo install -m 0755 "$tmp_xg/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
+              if [ -d "$tmp_xg/xcodegen/share/xcodegen" ]; then
+                sudo mkdir -p /usr/local/share
+                sudo rm -rf /usr/local/share/xcodegen
+                sudo cp -R "$tmp_xg/xcodegen/share/xcodegen" /usr/local/share/xcodegen
+              fi
+            else
+              brew install xcodegen
+            fi
+            rm -rf "$tmp_xg"
+          fi
+          xcodegen --version
+          command -v pod >/dev/null 2>&1 || brew install cocoapods
+
+      - run: npm ci
+
+      - name: Validate Apple signing secrets
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          UPLOAD_TO_TF: ${{ inputs.upload_to_testflight }}
+        run: |
+          missing=()
+          [ -n "$APPLE_TEAM_ID" ] || missing+=("APPLE_TEAM_ID")
+          [ -n "$IOS_DIST_CERT_P12_BASE64" ] || missing+=("IOS_DIST_CERT_P12_BASE64")
+          [ -n "$IOS_DIST_CERT_PASSWORD" ] || missing+=("IOS_DIST_CERT_PASSWORD")
+          [ -n "$IOS_PROVISION_PROFILE_BASE64" ] || missing+=("IOS_PROVISION_PROFILE_BASE64")
+          if [ "$UPLOAD_TO_TF" = "true" ]; then
+            [ -n "$ASC_KEY_ID" ] || missing+=("ASC_KEY_ID")
+            [ -n "$ASC_ISSUER_ID" ] || missing+=("ASC_ISSUER_ID")
+            [ -n "$ASC_API_KEY_P8_BASE64" ] || missing+=("ASC_API_KEY_P8_BASE64")
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "缺少必要的 GitHub Secrets: ${missing[*]}" >&2
+            echo "请在仓库 Settings -> Secrets and variables -> Actions 中补齐以上 Secrets 后重试。" >&2
+            exit 1
+          fi
+
+      - name: Import Apple Distribution certificate and provisioning profile
+        id: apple_signing
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ inputs.bundle_id }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+        run: |
+          umask 077
+          KEYCHAIN_PATH="$RUNNER_TEMP/ios-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/apple_dist.p12"
+          PROFILE_SRC="$RUNNER_TEMP/appstore.mobileprovision"
+          PROFILE_PLIST="$RUNNER_TEMP/appstore_profile.plist"
+
+          printf '%s' "$IOS_DIST_CERT_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$CERT_PATH"
+          printf '%s' "$IOS_PROVISION_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$PROFILE_SRC"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" \
+            -P "$IOS_DIST_CERT_PASSWORD" \
+            -A \
+            -t cert \
+            -f pkcs12 \
+            -k "$KEYCHAIN_PATH"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -k "$KEYCHAIN_PASSWORD" \
+            "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+          security cms -D -i "$PROFILE_SRC" > "$PROFILE_PLIST"
+          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")"
+          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")"
+          PROFILE_TEAM="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST")"
+          PROFILE_APP_ID="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PROFILE_PLIST")"
+          EXPECTED_APP_ID="${APPLE_TEAM_ID}.${IOS_BUNDLE_ID}"
+
+          echo "Profile Name: $PROFILE_NAME"
+          echo "Profile UUID: $PROFILE_UUID"
+          echo "Profile Team: $PROFILE_TEAM"
+          echo "Profile AppID: $PROFILE_APP_ID"
+
+          if [ "$PROFILE_TEAM" != "$APPLE_TEAM_ID" ]; then
+            echo "描述文件 TeamIdentifier ($PROFILE_TEAM) 与 APPLE_TEAM_ID ($APPLE_TEAM_ID) 不一致" >&2
+            exit 1
+          fi
+          if [ "$PROFILE_APP_ID" != "$EXPECTED_APP_ID" ]; then
+            echo "描述文件 application-identifier ($PROFILE_APP_ID) 与期望值 ($EXPECTED_APP_ID) 不一致" >&2
+            exit 1
+          fi
+
+          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PROFILES_DIR"
+          cp -f "$PROFILE_SRC" "$PROFILES_DIR/${PROFILE_UUID}.mobileprovision"
+
+          echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
+          echo "profile_name=$PROFILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "keychain_path=$KEYCHAIN_PATH" >> "$GITHUB_OUTPUT"
+          echo "IOS_PROVISION_PROFILE_SPECIFIER=$PROFILE_NAME" >> "$GITHUB_ENV"
+
+          rm -f "$CERT_PATH" "$PROFILE_PLIST"
+
+      - name: Build & sign TestFlight IPA
+        id: build_tf
+        env:
+          DIEHAO_EDITION: official
+          DIEHAO_IOS_STORE: "1"
+          DIEHAO_SERVER_URL: ${{ secrets.DIEHAO_SERVER_URL }}
+          DIEHAO_PRO_PUBLIC_KEY_B64: ${{ secrets.DIEHAO_PRO_PUBLIC_KEY_B64 }}
+          MAAM_RELAY_URL: ${{ secrets.MAAM_RELAY_URL }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ inputs.bundle_id }}
+          IOS_BUILD_NUMBER_INPUT: ${{ inputs.build_number }}
+        run: |
+          if [ -n "$IOS_BUILD_NUMBER_INPUT" ]; then
+            BUILD_NUM="$IOS_BUILD_NUMBER_INPUT"
+          else
+            BUILD_NUM="$(date -u +%Y%m%d%H%M)"
+          fi
+          echo "build_number=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          IOS_BUILD_NUMBER="$BUILD_NUM" \
+          IOS_IPA_OUT="$RUNNER_TEMP/diehao-ios-testflight-${BUILD_NUM}.ipa" \
+          bash scripts/build-ios-testflight.sh
+          echo "ipa_path=$RUNNER_TEMP/diehao-ios-testflight-${BUILD_NUM}.ipa" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed TestFlight IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-testflight-ipa-${{ steps.build_tf.outputs.build_number }}
+          path: ${{ steps.build_tf.outputs.ipa_path }}
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload or validate IPA with App Store Connect
+        if: inputs.upload_to_testflight == true || (secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_API_KEY_P8_BASE64 != '')
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          IPA_PATH: ${{ steps.build_tf.outputs.ipa_path }}
+          DO_UPLOAD: ${{ inputs.upload_to_testflight }}
+        run: |
+          umask 077
+          API_KEY_DIR="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$API_KEY_DIR"
+          KEY_PATH="$API_KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEY_PATH"
+          if [ "$DO_UPLOAD" = "true" ]; then
+            echo "Uploading $IPA_PATH to App Store Connect / TestFlight..."
+            xcrun altool --upload-app \
+              -f "$IPA_PATH" \
+              -t ios \
+              --apiKey "$ASC_KEY_ID" \
+              --apiIssuer "$ASC_ISSUER_ID"
+          else
+            echo "Validating $IPA_PATH with App Store Connect (upload skipped)..."
+            xcrun altool --validate-app \
+              -f "$IPA_PATH" \
+              -t ios \
+              --apiKey "$ASC_KEY_ID" \
+              --apiIssuer "$ASC_ISSUER_ID"
+          fi
+
+      - name: Clean up Apple signing credentials
+        if: always()
+        env:
+          KEYCHAIN_PATH: ${{ steps.apple_signing.outputs.keychain_path }}
+          PROFILE_UUID: ${{ steps.apple_signing.outputs.profile_uuid }}
+        run: |
+          if [ -n "$KEYCHAIN_PATH" ] && [ -f "$KEYCHAIN_PATH" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          if [ -n "$PROFILE_UUID" ]; then
+            rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision" || true
+          fi
+          rm -rf "$HOME/.appstoreconnect/private_keys" || true
+          rm -f "$RUNNER_TEMP/apple_dist.p12" "$RUNNER_TEMP/appstore.mobileprovision" "$RUNNER_TEMP/appstore_profile.plist" || true

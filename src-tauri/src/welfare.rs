@@ -1,3 +1,5 @@
+#![cfg_attr(ios_store_distribution, allow(dead_code, unused_imports, unused_variables))]
+
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -889,6 +891,13 @@ pub async fn fetch_sponsors(
   token: Option<&str>,
   force: bool,
 ) -> SponsorsPayload {
+  #[cfg(ios_store_distribution)]
+  {
+    let _ = (fallback_url, token, force);
+    return SponsorsPayload::disabled();
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   let Some((base_url, is_official)) = resolve_welfare_base_url(fallback_url) else {
     return SponsorsPayload::disabled();
   };
@@ -1063,6 +1072,7 @@ pub async fn fetch_sponsors(
     });
   }
   payload
+  }
 }
 
 pub async fn invalidate_sponsors_cache() {
@@ -1220,6 +1230,13 @@ pub async fn fetch_current_lottery(
   token: Option<&str>,
   force: bool,
 ) -> LotteryCurrentPayload {
+  #[cfg(ios_store_distribution)]
+  {
+    let _ = (fallback_url, token, force);
+    return LotteryCurrentPayload::empty();
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   let Some((base_url, _)) = resolve_welfare_base_url(fallback_url) else {
     return LotteryCurrentPayload::empty();
   };
@@ -1407,12 +1424,20 @@ pub async fn fetch_current_lottery(
     });
   }
   payload
+  }
 }
 
 pub async fn fetch_my_wins(
   fallback_url: Option<&str>,
   token: Option<&str>,
 ) -> MyWinsPayload {
+  #[cfg(ios_store_distribution)]
+  {
+    let _ = (fallback_url, token);
+    return MyWinsPayload::empty();
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   let Some((base_url, _)) = resolve_welfare_base_url(fallback_url) else {
     return MyWinsPayload::empty();
   };
@@ -1458,6 +1483,7 @@ pub async fn fetch_my_wins(
     unclaimed_count,
     items,
     extra: collect_extra_fields(&body, &["ok", "loggedIn", "unclaimedCount", "items"]),
+  }
   }
 }
 

@@ -254,6 +254,14 @@ fn inject_local_build_env() {
 
 fn main() {
   inject_local_build_env();
+  println!("cargo:rustc-check-cfg=cfg(ios_store_distribution)");
+  println!("cargo:rerun-if-env-changed=DIEHAO_IOS_STORE");
+  let ios_store_distribution = std::env::var("DIEHAO_IOS_STORE")
+    .ok()
+    .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+  if ios_store_distribution {
+    println!("cargo:rustc-cfg=ios_store_distribution");
+  }
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     if matches!(arch.as_str(), "aarch64" | "x86_64") {
@@ -261,21 +269,23 @@ fn main() {
     }
   }
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
-    let out_dir = std::env::var("OUT_DIR").expect("missing OUT_DIR");
-    let target = std::env::var("TARGET").expect("missing TARGET");
-    println!("cargo:rerun-if-changed=mobile-sing-box");
-    println!("cargo:rerun-if-changed=mobile-sing-box/build.sh");
-    println!("cargo:rerun-if-changed=mobile-sing-box/go.mod");
-    println!("cargo:rerun-if-changed=mobile-sing-box/go.sum");
-    println!("cargo:rerun-if-changed=mobile-sing-box/main.go");
-    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
-    let status = std::process::Command::new("bash")
-      .args(["mobile-sing-box/build.sh", "ios", &out_dir, &target])
-      .status()
-      .expect("failed to execute the mobile sing-box build");
-    assert!(status.success(), "failed to build mobile sing-box");
-    println!("cargo:rustc-link-search=native={out_dir}");
-    println!("cargo:rustc-link-lib=static=diehao_sing_box");
+    if !ios_store_distribution {
+      let out_dir = std::env::var("OUT_DIR").expect("missing OUT_DIR");
+      let target = std::env::var("TARGET").expect("missing TARGET");
+      println!("cargo:rerun-if-changed=mobile-sing-box");
+      println!("cargo:rerun-if-changed=mobile-sing-box/build.sh");
+      println!("cargo:rerun-if-changed=mobile-sing-box/go.mod");
+      println!("cargo:rerun-if-changed=mobile-sing-box/go.sum");
+      println!("cargo:rerun-if-changed=mobile-sing-box/main.go");
+      println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
+      let status = std::process::Command::new("bash")
+        .args(["mobile-sing-box/build.sh", "ios", &out_dir, &target])
+        .status()
+        .expect("failed to execute the mobile sing-box build");
+      assert!(status.success(), "failed to build mobile sing-box");
+      println!("cargo:rustc-link-search=native={out_dir}");
+      println!("cargo:rustc-link-lib=static=diehao_sing_box");
+    }
     println!("cargo:rustc-link-lib=framework=CoreFoundation");
     println!("cargo:rustc-link-lib=framework=Security");
     println!("cargo:rustc-link-lib=framework=SystemConfiguration");

@@ -884,6 +884,7 @@ export interface ManagerSnapshot {
   localDeviceName?: string;
   remoteHosts?: RemoteHostPresence[];
   remoteControlSyncAllowed?: boolean;
+  iosStoreMode?: boolean;
   cloudAccount?: CloudAccountSnapshot;
 }
 

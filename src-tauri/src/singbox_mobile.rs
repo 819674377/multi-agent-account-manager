@@ -22,15 +22,20 @@ type SetBypassNetwork = unsafe extern "C" fn(u64);
 type EnsureProtectServer = unsafe extern "C" fn(*const c_char, *mut c_char, usize) -> i32;
 type NodeProbe = (String, String, Result<(u64, String), String>);
 
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", not(ios_store_distribution)))]
 extern "C" {
   fn DiehaoSingBoxStart(config: *const c_char, error: *mut c_char, capacity: usize) -> usize;
   fn DiehaoSingBoxStop(handle: usize);
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(all(target_os = "ios", not(ios_store_distribution)))]
 fn engine_api() -> Result<(Start, Stop), String> {
   Ok((DiehaoSingBoxStart, DiehaoSingBoxStop))
+}
+
+#[cfg(all(target_os = "ios", ios_store_distribution))]
+fn engine_api() -> Result<(Start, Stop), String> {
+  Err("TestFlight / App Store 版本不包含内置代理内核，请使用系统网络".to_string())
 }
 
 #[cfg(target_os = "ios")]
@@ -390,10 +395,16 @@ pub fn shutdown_all() {
   drop(previous);
 }
 
+#[cfg_attr(all(target_os = "ios", ios_store_distribution), allow(unreachable_code))]
 pub async fn validate_subscription_nodes(
   nodes: &[SubscriptionNode],
   enable_ipv6: bool,
 ) -> Result<(), String> {
+  #[cfg(all(target_os = "ios", ios_store_distribution))]
+  {
+    let _ = (nodes, enable_ipv6);
+    return Err("TestFlight 版本不支持代理订阅节点".to_string());
+  }
   let nodes: Vec<_> = nodes
     .iter()
     .filter(|node| node.enabled)
@@ -422,6 +433,7 @@ pub async fn sync_runtime(
   sync_runtime_with_options(app, pools, relay, accounts, false).await
 }
 
+#[cfg_attr(all(target_os = "ios", ios_store_distribution), allow(unreachable_code))]
 pub async fn sync_runtime_with_options(
   app: &AppHandle,
   pools: &[ProxyPool],
@@ -429,6 +441,14 @@ pub async fn sync_runtime_with_options(
   accounts: &[AccountRecord],
   force_restart: bool,
 ) -> Result<(), String> {
+  #[cfg(all(target_os = "ios", ios_store_distribution))]
+  {
+    let _ = (app, pools, relay, accounts, force_restart);
+    if let Ok(mut err) = LAST_SYNC_ERROR.lock() {
+      *err = None;
+    }
+    return Ok(());
+  }
   let enable_ipv6 = relay.enable_ipv6;
   let owned_pool_nodes: Vec<(&String, Vec<SubscriptionNode>, bool)> = pools
     .iter()
@@ -804,6 +824,7 @@ async fn run_mobile_subscription_test_batches(
   Ok(results)
 }
 
+#[cfg_attr(all(target_os = "ios", ios_store_distribution), allow(unreachable_code))]
 pub async fn test_subscription_nodes_temp(
   app: &AppHandle,
   nodes: &[SubscriptionNode],
@@ -811,6 +832,11 @@ pub async fn test_subscription_nodes_temp(
   enable_ipv6: bool,
   target_url: Option<&str>,
 ) -> Result<Vec<NodeProbe>, String> {
+  #[cfg(all(target_os = "ios", ios_store_distribution))]
+  {
+    let _ = (app, nodes, bypass_tun, enable_ipv6, target_url);
+    return Err("TestFlight 版本不支持内置代理节点检测，请使用系统网络".to_string());
+  }
   let _guard = MOBILE_PROBE_LOCK.lock().await;
   let bypass_protect_path = if bypass_tun {
     prepare_mobile_bypass_protect_path(app).await
@@ -982,6 +1008,7 @@ async fn run_mobile_chained_test_batch(
   Ok(out)
 }
 
+#[cfg_attr(all(target_os = "ios", ios_store_distribution), allow(unreachable_code))]
 pub async fn test_chained_proxies_temp_with_progress(
   app: &AppHandle,
   relay_spec: &RelayOutboundSpec,
@@ -990,6 +1017,11 @@ pub async fn test_chained_proxies_temp_with_progress(
   target_url: Option<&str>,
   progress: Option<&super::PoolTestProgressCtx>,
 ) -> Result<Vec<(String, Result<(u64, String), String>)>, String> {
+  #[cfg(all(target_os = "ios", ios_store_distribution))]
+  {
+    let _ = (app, relay_spec, proxies, enable_ipv6, target_url, progress);
+    return Err("TestFlight 版本不支持内置代理节点检测，请使用系统网络".to_string());
+  }
   if proxies.is_empty() {
     return Ok(Vec::new());
   }
@@ -1106,6 +1138,7 @@ pub async fn test_chained_proxies_temp_with_progress(
   Ok(results)
 }
 
+#[cfg_attr(all(target_os = "ios", ios_store_distribution), allow(unreachable_code))]
 pub async fn probe_chained_proxy_temp(
   app: &AppHandle,
   relay_spec: &RelayOutboundSpec,
@@ -1113,6 +1146,11 @@ pub async fn probe_chained_proxy_temp(
   entry_url: &str,
   enable_ipv6: bool,
 ) -> Result<crate::platform::ProxyTestResult, String> {
+  #[cfg(all(target_os = "ios", ios_store_distribution))]
+  {
+    let _ = (app, relay_spec, landing_url, entry_url, enable_ipv6);
+    return Err("TestFlight 版本不支持内置代理节点检测，请使用系统网络".to_string());
+  }
   let _ = build_manual_proxy_outbound(landing_url, "out_chain_0", Some("out_relay"), None)?;
   let bypass_protect_path = if relay_spec.bypass_tun {
     prepare_mobile_bypass_protect_path(app).await
@@ -1158,6 +1196,7 @@ pub async fn probe_chained_proxy_temp(
   Ok(apply_probe_route_info(result, &route_tag, exit_info))
 }
 
+#[cfg_attr(all(target_os = "ios", ios_store_distribution), allow(unreachable_code))]
 pub async fn probe_subscription_node_temp(
   app: &AppHandle,
   node: &SubscriptionNode,
@@ -1166,6 +1205,11 @@ pub async fn probe_subscription_node_temp(
   enable_ipv6: bool,
   route_tag: &str,
 ) -> Result<crate::platform::ProxyTestResult, String> {
+  #[cfg(all(target_os = "ios", ios_store_distribution))]
+  {
+    let _ = (app, node, entry_url, bypass_tun, enable_ipv6, route_tag);
+    return Err("TestFlight 版本不支持内置代理节点检测，请使用系统网络".to_string());
+  }
   let bypass_protect_path = if bypass_tun {
     prepare_mobile_bypass_protect_path(app).await
   } else {

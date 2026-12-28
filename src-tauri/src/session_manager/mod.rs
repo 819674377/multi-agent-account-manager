@@ -182,6 +182,8 @@ pub struct ManagerSnapshot {
   #[serde(default)]
   pub remote_control_sync_allowed: bool,
   #[serde(default)]
+  pub ios_store_mode: bool,
+  #[serde(default)]
   pub cloud_account: crate::storage::CloudAccountSnapshot,
 }
 
@@ -2871,6 +2873,7 @@ impl SessionManager {
       remote_control_sync_allowed: crate::extensions::is_remote_control_sync_allowed(
         &locked.store.settings.webdav.url,
       ),
+      ios_store_mode: cfg!(ios_store_distribution),
       cloud_account: locked
         .store
         .cloud_account
@@ -3032,6 +3035,13 @@ impl SessionManager {
     store: &AccountsStoreFile,
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
+    #[cfg(ios_store_distribution)]
+    {
+      let _ = (store, account);
+      return Ok(None);
+    }
+    #[cfg(not(ios_store_distribution))]
+    {
     if let Some(pool_id) = account.proxy_pool_id.as_deref() {
       if let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
         Self::resolve_account_pool_route_candidates(
@@ -3107,6 +3117,7 @@ impl SessionManager {
       }
     }
     Ok(parsed)
+    }
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]

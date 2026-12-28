@@ -4506,6 +4506,7 @@ pub fn last_sync_error() -> Option<String> {
 }
 
 #[cfg(mobile)]
+#[cfg_attr(ios_store_distribution, allow(dead_code, unused_imports, unused_variables))]
 #[path = "singbox_mobile.rs"]
 mod mobile_runtime;
 

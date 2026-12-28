@@ -3171,7 +3171,12 @@ function isEffectiveAccountPro(state: ManagerSnapshot): boolean {
   return acctPro || licPro;
 }
 
-function shouldShowProAccountUi(_state: ManagerSnapshot): boolean {
+function isIosStoreMode(state?: ManagerSnapshot | null): boolean {
+  return Boolean((state ?? snapshot)?.iosStoreMode);
+}
+
+function shouldShowProAccountUi(state: ManagerSnapshot): boolean {
+  if (isIosStoreMode(state)) return false;
   return Boolean(
     proLicenseStatus?.showProUi ||
       proLicenseStatus?.enforced ||
@@ -5177,7 +5182,7 @@ function renderGlobalNoticeStrip(mode: "desktop" | "mobile"): string {
       </div>
     `;
   }
-  const lt = welfareState.lottery;
+  const lt = isIosStoreMode(snapshot) ? null : welfareState.lottery;
   const dismissed = new Set(loadStringSetStorage(DISMISSED_LOTTERY_BANNER_KEY));
   const openEntry = getLotteryRounds(lt).find(
     (e) => e.round.status === "open" && !e.joined && !dismissed.has(e.round.id)
@@ -6114,6 +6119,7 @@ function patchSponsorBannerStripInPlace(): void {
 }
 
 function renderMobileMineSponsorZone(): string {
+  if (isIosStoreMode(snapshot)) return "";
   const items = getVisibleSidebarSponsors();
   if (items.length === 0) return "";
   const ids = items.map((it) => it.id).join(",");
@@ -6145,7 +6151,7 @@ function renderMobileMineSponsorZone(): string {
 
 function getMyWinsList(): LotteryWinItem[] {
   if (welfareState.myWins.length > 0) return welfareState.myWins;
-  const lt = welfareState.lottery;
+  const lt = isIosStoreMode(snapshot) ? null : welfareState.lottery;
   if (!lt) return [];
   if (Array.isArray(lt.myWins) && lt.myWins.length > 0) return lt.myWins;
   return lt.myWin ? [lt.myWin] : [];
@@ -6196,7 +6202,7 @@ function getLotterySeenToken(lt: LotteryCurrentPayload | null): string {
 }
 
 function isLotteryUnread(): boolean {
-  const lt = welfareState.lottery;
+  const lt = isIosStoreMode(snapshot) ? null : welfareState.lottery;
   const rounds = getLotteryRounds(lt);
   if (rounds.length === 0) return false;
   const shouldNotify = rounds.some(
@@ -6243,7 +6249,7 @@ function getWelfareEntryDisplay(): { text: string; badge: string; badgeKind: "li
   const unclaimed = getUnclaimedWinsCount();
   if (!hasRound && unclaimed <= 0) return null;
 
-  const lt = welfareState.lottery;
+  const lt = isIosStoreMode(snapshot) ? null : welfareState.lottery;
   const rounds = getLotteryRounds(lt);
   let badge = "";
   let badgeKind: "live" | "win" | "accent" | "" = "";
@@ -6308,11 +6314,12 @@ async function refreshWelfareData(force = false, silent = true): Promise<void> {
       const prevAnnKey = (welfareState.announcements?.items ?? [])
         .map((it) => `${it.id}:${it.updatedAtMs}`)
         .join(",");
+      const storeMode = isIosStoreMode(snapshot);
       const [sp, annRes, lt, winsRes] = await Promise.all([
-        invoke<SponsorsPayload>("get_sponsors", { force }).catch(() => null),
+        storeMode ? Promise.resolve(null) : invoke<SponsorsPayload>("get_sponsors", { force }).catch(() => null),
         invoke<AnnouncementsPayload>("get_announcements", { force }).catch(() => null),
-        invoke<LotteryCurrentPayload>("get_current_lottery", { force }).catch(() => null),
-        loggedInAtStart
+        storeMode ? Promise.resolve(null) : invoke<LotteryCurrentPayload>("get_current_lottery", { force }).catch(() => null),
+        loggedInAtStart && !storeMode
           ? invoke<MyWinsPayload>("get_my_wins").catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -6648,6 +6655,7 @@ function renderWelfareTopbarChip(): string {
 }
 
 function renderMobileWelfareEntry(): string {
+  if (isIosStoreMode(snapshot)) return "";
   const spEntry = getSponsorsEntryDisplay();
   const wfEntry = getWelfareEntryDisplay();
   const loggedIn = Boolean(snapshot?.cloudAccount?.loggedIn);
@@ -11187,6 +11195,7 @@ function sanitizeUpdateResultForEdition(res: UpdateCheckResult): {
 }
 
 async function runCheckForUpdates(silent: boolean): Promise<void> {
+  if (isIosStoreMode(snapshot)) return;
   if (updateState.checking || updateState.installing) return;
   updateState.checking = true;
   if (!silent) {
@@ -11228,6 +11237,7 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
 }
 
 async function maybeAutoCheckForUpdates(): Promise<void> {
+  if (isIosStoreMode(snapshot)) return;
   if (updateState.checking || updateState.installing) return;
   const now = Date.now();
   if (updateState.lastCheckedAt === 0) {
@@ -11911,6 +11921,7 @@ function renderUpdateModal(): string {
 }
 
 function supportsAccountProxy(platform: ManagerSnapshot["platform"]): boolean {
+  if (isIosStoreMode(snapshot)) return false;
   return (
     platform === "macos" ||
     platform === "windows" ||
@@ -12075,7 +12086,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "welfare") {
     const wfModal = modal;
-    const lt = welfareState.lottery;
+    const lt = isIosStoreMode(snapshot) ? null : welfareState.lottery;
     const myWins = getMyWinsList();
     const unclaimedCount = getUnclaimedWinsCount();
     const hasRound = hasActiveLotteryRound();
@@ -17060,7 +17071,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="account-refresh-btn" class="mini-btn" type="button" ${anyBusy ? "disabled" : ""}>${aModal.devicesBusy ? tHtml("刷新中") : tHtml("刷新")}</button>
           </div>
 
-          <div class="account-panel-section account-wins-bar">
+          ${
+            !isIosStoreMode(state)
+              ? `<div class="account-panel-section account-wins-bar">
             <div class="account-section-head" style="margin-bottom:0">
               <span class="account-section-title">🏆 ${tHtml("我的奖品 / 领奖中心")}</span>
               <div style="display:flex;align-items:center;gap:8px">
@@ -17074,7 +17087,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <button id="account-open-my-wins-btn" class="mini-btn" type="button">${tHtml("查看奖品")}</button>
               </div>
             </div>
-          </div>
+          </div>`
+              : ""
+          }
 
           ${
             proPluginAvailable && showProUi
@@ -18594,14 +18609,24 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-val">${themeLabel(themeMode)}</span>
             <span class="me-cell-arrow">›</span>
           </button>
-          <button id="check-update-btn" class="me-cell" type="button">
+          ${
+            isIosStoreMode(state)
+              ? `<div class="me-cell" aria-disabled="true">
+            <span class="me-cell-icon">${ICON_UPDATE}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("当前版本")}</span>
+            </span>
+            <span class="me-cell-val">TestFlight</span>
+          </div>`
+              : `<button id="check-update-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_UPDATE}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("检查更新")}</span>
             </span>
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
-          </button>
+          </button>`
+          }
           <button id="github-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_GITHUB}</span>
             <span class="me-cell-main">
@@ -29202,6 +29227,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   };
 
   const openProxyPoolModal = async (opts?: { createNew?: boolean; poolId?: string }) => {
+    if (isIosStoreMode(state)) return;
     trackFeature("modal.proxy_pool");
     const pools = state.proxyPools ?? [];
     const createOnly = Boolean(opts?.createNew);

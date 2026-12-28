@@ -1,3 +1,5 @@
+#![cfg_attr(ios_store_distribution, allow(dead_code, unused_imports, unused_variables))]
+
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -333,6 +335,17 @@ pub fn serve_hotdist_request(
   raw_path: &str,
 ) -> tauri::http::Response<Vec<u8>> {
   let clean = raw_path.trim_start_matches('/');
+  #[cfg(ios_store_distribution)]
+  {
+    let _ = app_data_dir;
+    return if clean == "__boot__.json" || clean == "__rollback__" {
+      empty_response(204)
+    } else {
+      empty_response(404)
+    };
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   if clean == "__rollback__" {
     clear_active_hot_bundle(app_data_dir);
     return empty_response(204);
@@ -401,6 +414,7 @@ pub fn serve_hotdist_request(
     .header("Cache-Control", "public, max-age=31536000, immutable")
     .body(bytes)
     .unwrap_or_else(|_| empty_response(500))
+  }
 }
 
 fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
@@ -483,6 +497,13 @@ fn has_valid_local_blob(blobs_dir: &Path, sha: &str, expected_size: u64) -> bool
 }
 
 pub async fn check_frontend_hot_update(app: &AppHandle) -> Option<FrontendHotUpdateCheck> {
+  #[cfg(ios_store_distribution)]
+  {
+    let _ = app;
+    return None;
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   let server_base = server_base_url()?;
   if parse_verifying_key().is_none() {
     return None;
@@ -517,6 +538,7 @@ pub async fn check_frontend_hot_update(app: &AppHandle) -> Option<FrontendHotUpd
     changed_bytes,
     active_version: active_ver,
   })
+  }
 }
 
 fn emit_hot_progress(
@@ -556,6 +578,13 @@ impl Drop for HotUpdateLockGuard {
 pub async fn apply_frontend_hot_update(
   app: &AppHandle,
 ) -> Result<crate::updater::InstallUpdateOutcome, String> {
+  #[cfg(ios_store_distribution)]
+  {
+    let _ = app;
+    return Err("TestFlight 版本请通过 TestFlight App 获取更新".to_string());
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   if APPLY_IN_PROGRESS
     .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
     .is_err()
@@ -716,6 +745,7 @@ pub async fn apply_frontend_hot_update(
       manifest.bundle_version
     ),
   })
+  }
 }
 
 pub fn rollback_frontend_hot_update(app: &AppHandle) -> Result<(), String> {

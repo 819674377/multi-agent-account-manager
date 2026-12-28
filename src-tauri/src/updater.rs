@@ -1,3 +1,5 @@
+#![cfg_attr(ios_store_distribution, allow(dead_code, unused_imports, unused_variables))]
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -624,6 +626,38 @@ fn manifest_to_update_result(
 }
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
+  #[cfg(ios_store_distribution)]
+  {
+    let edition = current_edition();
+    let current_version = app.package_info().version.to_string();
+    return Ok(UpdateCheckResult {
+      edition: edition.to_string(),
+      current_version: current_version.clone(),
+      latest_version: current_version,
+      has_update: false,
+      release_notes: "当前为 TestFlight 分发版本，请通过 TestFlight App 检查与更新。".to_string(),
+      pub_date: None,
+      download_url: None,
+      sha256: None,
+      filename: None,
+      size: None,
+      release_page_url: String::new(),
+      min_supported_version: None,
+      min_version_enforce_at_ms: None,
+      min_version_notice: None,
+      force_update_required: false,
+      grace_update_required: false,
+      hot_update_available: false,
+      hot_update_version: None,
+      hot_update_notes: None,
+      hot_update_changed_files: 0,
+      hot_update_total_files: 0,
+      hot_update_changed_bytes: 0,
+      active_hot_version: None,
+    });
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   let edition = current_edition();
   let want_community = edition == "community";
   let current_version = app.package_info().version.to_string();
@@ -863,6 +897,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
     active_hot_version: None,
   };
   Ok(enrich_update_result(app, &user_agent, res).await)
+  }
 }
 
 #[cfg(desktop)]
@@ -1388,6 +1423,13 @@ pub async fn download_and_install_update(
   app: &AppHandle,
   req: InstallUpdateRequest,
 ) -> Result<InstallUpdateOutcome, String> {
+  #[cfg(ios_store_distribution)]
+  {
+    let _ = (app, req);
+    return Err("TestFlight 版本请通过 TestFlight App 更新".to_string());
+  }
+  #[cfg(not(ios_store_distribution))]
+  {
   let validated_url = validate_download_url(&req.download_url)?;
   if !is_asset_allowed_for_edition(current_edition(), validated_url.as_str(), req.filename.as_deref()) {
     return Err(if is_community_edition() {
@@ -1490,6 +1532,7 @@ pub async fn download_and_install_update(
         message: msg.to_string(),
       })
     }
+  }
   }
 }
 
