@@ -1,6 +1,11 @@
 name: iOS TestFlight
 
 on:
+  push:
+    branches:
+      - ios-testflight
+    tags:
+      - "tf-v*"
   workflow_dispatch:
     inputs:
       build_number:
@@ -44,9 +49,41 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Resolve TestFlight run configuration
+        id: cfg
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          INPUT_BUNDLE_ID: ${{ inputs.bundle_id }}
+          INPUT_UPLOAD: ${{ inputs.upload_to_testflight }}
+          INPUT_PRO_OVERLAY: ${{ inputs.include_pro_overlay }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            UPLOAD="${INPUT_UPLOAD:-true}"
+            PRO_OVERLAY="${INPUT_PRO_OVERLAY:-true}"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            UPLOAD="true"
+            PRO_OVERLAY="true"
+          else
+            UPLOAD="false"
+            PRO_OVERLAY="true"
+          fi
+          BUNDLE_ID="${INPUT_BUNDLE_ID:-com.ldjx.accountmanager}"
+          if [ -n "$INPUT_BUILD_NUMBER" ]; then
+            BUILD_NUM="$INPUT_BUILD_NUMBER"
+          else
+            BUILD_NUM="$(date -u +%Y%m%d%H%M)"
+          fi
+          echo "upload_to_testflight=$UPLOAD" >> "$GITHUB_OUTPUT"
+          echo "include_pro_overlay=$PRO_OVERLAY" >> "$GITHUB_OUTPUT"
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "build_number=$BUILD_NUM" >> "$GITHUB_OUTPUT"
+          echo "Resolved config: event=$EVENT_NAME ref_type=$REF_TYPE upload=$UPLOAD pro_overlay=$PRO_OVERLAY bundle_id=$BUNDLE_ID build_number=$BUILD_NUM"
+
       - name: Check optional private extension overlay
         id: pro_overlay
-        if: inputs.include_pro_overlay == true
+        if: steps.cfg.outputs.include_pro_overlay == 'true'
         env:
           PRO_REPO_DEPLOY_KEY: ${{ secrets.PRO_REPO_DEPLOY_KEY }}
           PRO_REPO_TOKEN: ${{ secrets.PRO_REPO_TOKEN }}
@@ -65,7 +102,7 @@ jobs:
           fi
 
       - name: Checkout private extension overlay (SSH)
-        if: inputs.include_pro_overlay == true && steps.pro_overlay.outputs.auth == 'ssh'
+        if: steps.cfg.outputs.include_pro_overlay == 'true' && steps.pro_overlay.outputs.auth == 'ssh'
         uses: actions/checkout@v7
         with:
           repository: ${{ secrets.PRO_REPO }}
@@ -74,7 +111,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout private extension overlay (Token)
-        if: inputs.include_pro_overlay == true && steps.pro_overlay.outputs.auth == 'token'
+        if: steps.cfg.outputs.include_pro_overlay == 'true' && steps.pro_overlay.outputs.auth == 'token'
         uses: actions/checkout@v7
         with:
           repository: ${{ secrets.PRO_REPO }}
@@ -88,7 +125,7 @@ jobs:
           cache: npm
 
       - name: Apply private extension overlay
-        if: inputs.include_pro_overlay == true && steps.pro_overlay.outputs.enabled == 'true'
+        if: steps.cfg.outputs.include_pro_overlay == 'true' && steps.pro_overlay.outputs.enabled == 'true'
         shell: bash
         run: node .pro-overlay/scripts/apply-pro.mjs
 
@@ -131,7 +168,7 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
-          UPLOAD_TO_TF: ${{ inputs.upload_to_testflight }}
+          UPLOAD_TO_TF: ${{ steps.cfg.outputs.upload_to_testflight }}
         run: |
           missing=()
           [ -n "$APPLE_TEAM_ID" ] || missing+=("APPLE_TEAM_ID")
@@ -153,7 +190,7 @@ jobs:
         id: apple_signing
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          IOS_BUNDLE_ID: ${{ inputs.bundle_id }}
+          IOS_BUNDLE_ID: ${{ steps.cfg.outputs.bundle_id }}
           IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
           IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
           IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
@@ -225,14 +262,10 @@ jobs:
           DIEHAO_PRO_PUBLIC_KEY_B64: ${{ secrets.DIEHAO_PRO_PUBLIC_KEY_B64 }}
           MAAM_RELAY_URL: ${{ secrets.MAAM_RELAY_URL }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          IOS_BUNDLE_ID: ${{ inputs.bundle_id }}
-          IOS_BUILD_NUMBER_INPUT: ${{ inputs.build_number }}
+          IOS_BUNDLE_ID: ${{ steps.cfg.outputs.bundle_id }}
+          IOS_BUILD_NUMBER_INPUT: ${{ steps.cfg.outputs.build_number }}
         run: |
-          if [ -n "$IOS_BUILD_NUMBER_INPUT" ]; then
-            BUILD_NUM="$IOS_BUILD_NUMBER_INPUT"
-          else
-            BUILD_NUM="$(date -u +%Y%m%d%H%M)"
-          fi
+          BUILD_NUM="$IOS_BUILD_NUMBER_INPUT"
           echo "build_number=$BUILD_NUM" >> "$GITHUB_OUTPUT"
           IOS_BUILD_NUMBER="$BUILD_NUM" \
           IOS_IPA_OUT="$RUNNER_TEMP/diehao-ios-testflight-${BUILD_NUM}.ipa" \
@@ -248,14 +281,17 @@ jobs:
           if-no-files-found: error
 
       - name: Upload or validate IPA with App Store Connect
-        if: inputs.upload_to_testflight == true || (secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_API_KEY_P8_BASE64 != '')
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
           IPA_PATH: ${{ steps.build_tf.outputs.ipa_path }}
-          DO_UPLOAD: ${{ inputs.upload_to_testflight }}
+          DO_UPLOAD: ${{ steps.cfg.outputs.upload_to_testflight }}
         run: |
+          if [ "$DO_UPLOAD" != "true" ] && { [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_API_KEY_P8_BASE64" ]; }; then
+            echo "Skipping App Store Connect validation: upload_to_testflight=false and ASC API key secrets are not configured."
+            exit 0
+          fi
           umask 077
           API_KEY_DIR="$HOME/.appstoreconnect/private_keys"
           mkdir -p "$API_KEY_DIR"
